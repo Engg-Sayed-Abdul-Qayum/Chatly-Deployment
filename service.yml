@@ -1,1 +1,17 @@
-/home/ubuntu/jenkins
+apiVersion: v1
+kind: Service
+
+metadata:
+  name: chatly-service
+  namespace: chatly-development
+
+spec:
+  type: NodePort
+
+  selector:
+    app: chatly
+
+  ports:
+    - port: 80
+      targetPort: 4000
+      nodePort: 30090
