@@ -1,0 +1,201 @@
+
+pipeline {
+
+    agent {
+        label 'Jenkins-Slave-k8s'
+    }
+
+    options {
+        timestamps()
+        skipDefaultCheckout(true)
+        disableConcurrentBuilds()
+    }
+
+    environment {
+        AWS_REGION     = 'us-east-1'
+        AWS_ACCOUNT_ID = '533220666977'
+        ECR_REPOSITORY = 'chatly-ecr-repo'
+
+        ECR_REGISTRY = "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+
+        IMAGE_URI = "${ECR_REGISTRY}/${ECR_REPOSITORY}"
+    }
+
+    stages {
+
+        // Stage 1: Server Basic Information
+
+        stage('Server Basic Information') {
+            steps {
+                sh '''
+                    echo "========== SERVER INFORMATION =========="
+
+                    echo "Hostname:"
+                    hostname
+
+                    echo "Current User:"
+                    whoami
+
+                    echo "Operating System:"
+                    cat /etc/os-release
+
+                    echo "Server IP:"
+                    hostname -I
+
+                    echo "CPU Information:"
+                    nproc
+
+                    echo "Memory Information:"
+                    free -h
+
+                    echo "Disk Information:"
+                    df -h
+
+                    echo "Server Uptime:"
+                    uptime
+
+                    echo "========================================"
+                '''
+            }
+        }
+
+        // Stage 2: Docker Validation
+
+        stage('Docker Validation') {
+            steps {
+                sh '''
+                    echo "Checking Docker installation..."
+
+                    if ! command -v docker >/dev/null 2>&1; then
+                        echo "ERROR: Docker is not installed."
+                        exit 1
+                    fi
+
+                    docker --version
+
+                    echo "Checking Docker daemon access..."
+
+                    if ! docker info >/dev/null 2>&1; then
+                        echo "ERROR: Docker daemon is unavailable or permission denied."
+                        exit 1
+                    fi
+
+                    echo "Docker validation successful."
+                '''
+            }
+        }
+
+        // Stage 3: AWS CLI and ECR Login
+
+        stage('AWS CLI and ECR Login') {
+            steps {
+                sh '''#!/bin/bash
+                    set -euo pipefail
+
+                    echo "Checking AWS CLI..."
+
+                    if ! command -v aws >/dev/null 2>&1; then
+                        echo "ERROR: AWS CLI is not installed."
+                        exit 1
+                    fi
+
+                    aws --version
+
+                    echo "Checking AWS IAM Identity..."
+
+                    aws sts get-caller-identity
+
+                    echo "Logging into AWS ECR..."
+
+                    aws ecr get-login-password \
+                        --region "$AWS_REGION" |
+                    docker login \
+                        --username AWS \
+                        --password-stdin "$ECR_REGISTRY"
+
+                    echo "AWS ECR login successful."
+                '''
+            }
+        }
+
+        // Stage 4: Identify Latest ECR Image
+
+        stage('Check Latest ECR Image') {
+            steps {
+                script {
+
+                    env.IMAGE_DIGEST = sh(
+                        script: '''
+                            aws ecr describe-images \
+                                --region "$AWS_REGION" \
+                                --registry-id "$AWS_ACCOUNT_ID" \
+                                --repository-name "$ECR_REPOSITORY" \
+                                --query 'sort_by(imageDetails,&imagePushedAt)[-1].imageDigest' \
+                                --output text
+                        ''',
+                        returnStdout: true
+                    ).trim()
+
+                    if (!env.IMAGE_DIGEST ||
+                        env.IMAGE_DIGEST == 'None' ||
+                        !env.IMAGE_DIGEST.startsWith('sha256:')) {
+
+                        error('No valid image found in AWS ECR.')
+                    }
+
+                    env.LATEST_IMAGE = "${env.IMAGE_URI}@${env.IMAGE_DIGEST}"
+
+                    echo "Latest Image Digest: ${env.IMAGE_DIGEST}"
+                    echo "Latest Image URI: ${env.LATEST_IMAGE}"
+                }
+            }
+        }
+
+        // Stage 5: Pull Latest Docker Image
+
+        stage('Pull Latest AWS ECR Image') {
+            steps {
+                sh '''
+                    echo "Pulling latest image from AWS ECR..."
+
+                    docker pull "$LATEST_IMAGE"
+
+                    echo "Verifying downloaded image..."
+
+                    docker image inspect "$LATEST_IMAGE" \
+                        --format='Image ID: {{.Id}} | Size: {{.Size}} bytes'
+
+                    echo "Available Docker Images:"
+
+                    docker images
+
+                    echo "Image pulled successfully."
+                '''
+            }
+        }
+    }
+
+    post {
+
+        success {
+            echo '======================================'
+            echo 'All pipeline stages passed successfully.'
+            echo "Downloaded Image: ${env.LATEST_IMAGE}"
+            echo '======================================'
+        }
+
+        failure {
+            echo '======================================'
+            echo 'Pipeline Failed. Check the console logs.'
+            echo '======================================'
+        }
+
+        always {
+            sh '''
+                if command -v docker >/dev/null 2>&1; then
+                    docker logout "$ECR_REGISTRY" || true
+                fi
+            '''
+        }
+    }
+}

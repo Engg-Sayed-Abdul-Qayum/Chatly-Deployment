@@ -1,0 +1,64 @@
+# This are the steps used to connect the Jenkins Master node to the Jenkins Slave Node :)
+
+# =================================================
+# 1. This is On Slave EC2 — Terminal
+# =================================================
+
+sudo mkdir -p /home/ubuntu/jenkins
+sudo chown -R ubuntu:ubuntu /home/ubuntu/jenkins
+sudo chmod 755 /home/ubuntu/jenkins
+
+# =================================================
+# 2. Before clicking Save
+# Execute the following commands on your Slave EC2 terminal, not the master.
+# =================================================
+
+sudo apt update -y
+sudo apt install openjdk-21-jdk git -y
+
+mkdir -p /home/ubuntu/jenkins
+
+sudo chown -R ubuntu:ubuntu /home/ubuntu/jenkins
+
+# =================================================
+# 3. Verify the installed tools:
+# =================================================
+
+java -version
+git --version
+docker --version
+kubectl version --client
+kind version
+aws --version
+
+# =================================================
+# 4. Enable SSH service
+# =================================================
+
+sudo systemctl enable --now ssh
+
+# =================================================
+# 5. Configure Master EC2 terminal Execute on MASTER EC2 only Verify Jenkins:
+# =================================================
+
+sudo systemctl status jenkins
+
+# =================================================
+# 6. Verify connectivity to the slave:
+# =================================================
+
+nc -zv SLAVE_PRIVATE_IP 22
+
+# =================================================
+# If successful, you should see: Connection to SLAVE_PRIVATE_IP 22 port [tcp/ssh] succeeded!
+# There is no need to generate another SSH key if your existing EC2 PEM key already provides access to the slave.
+# =================================================
+
+# =================================================
+# execute the following command on your Slave EC2 terminal to display its SSH host key fingerprints:
+# =================================================
+
+for key in /etc/ssh/ssh_host_*_key.pub; do
+    sudo ssh-keygen -lf "$key"
+done
+
