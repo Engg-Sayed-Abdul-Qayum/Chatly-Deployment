@@ -1,12 +1,107 @@
+# apiVersion: apps/v1
+# kind: Deployment
+
+# metadata:
+#   name: chatly-deployment
+#   namespace: chatly-development
+
+# spec:
+#   replicas: 3
+
+#   revisionHistoryLimit: 10
+
+#   progressDeadlineSeconds: 300
+
+#   strategy:
+#     type: RollingUpdate
+#     rollingUpdate:
+#       maxSurge: 1
+#       maxUnavailable: 0
+
+#   selector:
+#     matchLabels:
+#       app: chatly
+
+#   template:
+#     metadata:
+#       labels:
+#         app: chatly
+
+#     spec:
+
+#       # AWS ECR Authentication
+#       imagePullSecrets:
+#         - name: ecr-secret
+
+#       containers:
+#         - name: chatly-container
+
+#           image: 533220666977.dkr.ecr.us-east-1.amazonaws.com/chatly-ecr-repo:latest
+
+#           imagePullPolicy: Always
+
+#           ports:
+#             - containerPort: 4000
+
+#           env:
+#             - name: NODE_ENV
+#               value: "production"
+
+#             - name: PORT
+#               value: "4000"
+
+#           resources:
+#             requests:
+#               cpu: "100m"
+#               memory: "128Mi"
+
+#             limits:
+#               cpu: "500m"
+#               memory: "256Mi"
+
+#           readinessProbe:
+#             httpGet:
+#               path: /health
+#               port: 4000
+#             initialDelaySeconds: 5
+#             periodSeconds: 10
+
+#           livenessProbe:
+#             httpGet:
+#               path: /health
+#               port: 4000
+#             initialDelaySeconds: 20
+#             periodSeconds: 15
+
+
+# #image: 533220666977.dkr.ecr.us-east-1.amazonaws.com/chatly-ecr-repo:latest
+
+
 apiVersion: apps/v1
 kind: Deployment
+
 metadata:
   name: chatly-deployment
   namespace: chatly-development
 
+  labels:
+    app: chatly
+
 spec:
+
+  # Replica Configuration
   replicas: 3
 
+  # Deployment History
+  revisionHistoryLimit: 10
+
+  # Deployment Timeout
+  progressDeadlineSeconds: 300
+
+  # Minimum Ready Duration
+  minReadySeconds: 10
+
+  # Rolling Update Strategy
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -23,19 +118,74 @@ spec:
         app: chatly
 
     spec:
-      containers:
-        - name: chatly-container
-          image: 533220666977.dkr.ecr.us-east-1.amazonaws.com/chatly-ecr-repo:latest
-          ports:
-            - containerPort: 4000
 
+      # Graceful Container Shutdown
+      terminationGracePeriodSeconds: 30
+
+      # AWS ECR Authentication
+      imagePullSecrets:
+        - name: ecr-secret
+
+      containers:
+
+        - name: chatly-container
+
+          # Initial Image
+          # Jenkins CD Pipeline will update this image
+          image: 533220666977.dkr.ecr.us-east-1.amazonaws.com/chatly-ecr-repo:latest
+
+          imagePullPolicy: IfNotPresent
+
+          # Application Port
+          ports:
+            - name: http
+              containerPort: 4000
+              protocol: TCP
+
+          # Environment Variables
+          env:
+            - name: NODE_ENV
+              value: "production"
+
+            - name: PORT
+              value: "4000"
+
+          # Resource Management
           resources:
             requests:
               cpu: "100m"
               memory: "128Mi"
+
             limits:
               cpu: "500m"
               memory: "256Mi"
 
+          # Startup Health Check
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 4000
 
-#image: 533220666977.dkr.ecr.us-east-1.amazonaws.com/chatly-ecr-repo:latest
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
+
+          # Readiness Health Check
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 4000
+
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+
+          # Liveness Health Check
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 4000
+
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3

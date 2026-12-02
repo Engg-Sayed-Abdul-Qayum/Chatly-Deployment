@@ -12,6 +12,8 @@ spec:
     app: chatly
 
   ports:
-    - port: 80
+    - name: http
+      protocol: TCP
+      port: 80
       targetPort: 4000
       nodePort: 30090

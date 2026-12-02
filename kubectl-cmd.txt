@@ -13,35 +13,127 @@ kubectl config get-contexts
 3. kubectl get deployments -n chatly-development 
 4. kubectl get replicasets -n chatly-development 
 5. kubectl get pods -n chatly-development 
+6. kubectl get pods -n chatly-development -o wide
 
 # =================================================
-#
+# Configure Kubernetes to access AWS ECR
+# =================================================
+# =================================================
+# Step 1: Verify AWS authentication
+# Execute on your Kubernetes EC2 server:
+# =================================================
+
+aws sts get-caller-identity
+
+# =================================================
+# Step 2: Verify access to your ECR repository
+# =================================================
+
+aws ecr describe-images \
+--repository-name chatly-ecr-repo \
+--region us-east-1
+
+# =================================================
+# Step 3: Create an ECR authentication secret
+# =================================================
+
+kubectl create secret docker-registry ecr-secret \
+  --docker-server=533220666977.dkr.ecr.us-east-1.amazonaws.com \
+  --docker-username=AWS \
+  --docker-password="$(aws ecr get-login-password --region us-east-1)" \
+  --namespace=chatly-development \
+  --dry-run=client -o yaml | kubectl apply -f -
+
+# =================================================
+This creates or updates a Kubernetes secret containing the authentication credentials required to pull private ECR images.
 # =================================================
 
 # =================================================
+# Step 4: Verify the secret
+# =================================================
 
+kubectl get secrets -n chatly-development
+
+# =================================================
 # =================================================
 
 
-# =================================================
 
-# =================================================
 
-# =================================================
 
-# =================================================
 
 
 # =================================================
+# Method 1 — Directly access a pod
+# You can test your application immediately without creating a Service.
+# =================================================
 
+kubectl port-forward \
+pod/chatly-deployment-574bc98899-8hgwh \
+9090:4000 \
+-n chatly-development \
+--address=0.0.0.0
+# =================================================
+# =================================================
+# Open your browser: http://EC2-PUBLIC-IP:9090
+# =================================================
 # =================================================
 
 
-# =================================================
-
-# =================================================
 
 
 # =================================================
+# Method 2 — Create a Kubernetes Service (recommended)
+# =================================================
 
+# Step 1: Verify pod labels
+kubectl get pods -n chatly-development --show-labels
+# =================================================
+# Step 2: Create service.yml
+# =================================================
+# Step 3: Understand the ports
+# =================================================
+# Step 4: Apply the Service
+# =================================================
+# Step 5: Verify the Service
+kubectl get svc -n chatly-development
+# =================================================
+# Step 6: Verify connected pods
+kubectl get endpointslices \
+-n chatly-development \
+-l kubernetes.io/service-name=chatly-service
+# =================================================
+The EndpointSlices should contain the IP addresses of your three Chatly pods.
+# =================================================
+# Step 7: Access the Service
+kubectl port-forward svc/chatly-service \
+9090:80 \
+-n chatly-development \
+--address=0.0.0.0
+# =================================================
+# Now open: http://EC2-PUBLIC-IP:9090
+# You can also test your health endpoint from EC2: curl http://localhost:9090/health
+
+
+# =================================================
+# 
+# =================================================
+
+
+
+# =================================================
+# 
+# =================================================
+
+
+
+# =================================================
+# 
+# =================================================
+
+
+
+
+# =================================================
+# 
 # =================================================

@@ -1,0 +1,558 @@
+
+pipeline {
+
+    agent {
+        label 'Jenkins-Slave-k8s'
+    }
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        skipDefaultCheckout()
+        timeout(time: 20, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+    }
+
+    environment {
+
+        // AWS ECR Configuration
+        AWS_REGION = 'us-east-1'
+        ECR_REGISTRY = '533220666977.dkr.ecr.us-east-1.amazonaws.com'
+        ECR_REPOSITORY = 'chatly-ecr-repo'
+        IMAGE_TAG = 'latest'
+
+        ECR_IMAGE = "${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}"
+
+        // Kubernetes Configuration
+        K8S_CONTEXT = 'kind-chatly'
+        K8S_NAMESPACE = 'chatly-development'
+        K8S_DEPLOYMENT = 'chatly-deployment'
+        K8S_CONTAINER = 'chatly-container'
+        K8S_SERVICE = 'chatly-service'
+        ECR_SECRET = 'ecr-secret'
+
+        // Application Configuration
+        APP_PORT = '4000'
+        HEALTH_PATH = '/health'
+
+        // Temporary Test Container
+        TEST_CONTAINER = "chatly-test-${BUILD_NUMBER}"
+
+        // Deployment Tracking
+        DEPLOYMENT_STARTED = 'false'
+        PREVIOUS_IMAGE = ''
+        DEPLOY_IMAGE = ''
+    }
+
+    stages {
+
+        // ==========================================
+        // STAGE 1: Validate Deployment Environment
+        // ==========================================
+
+        stage('Validate Deployment Environment') {
+
+            steps {
+
+                sh '''
+                    set -eu
+
+                    echo "================================"
+                    echo "Validating Deployment Environment"
+                    echo "================================"
+
+                    hostname
+                    whoami
+                    uname -a
+
+                    echo "Checking Docker..."
+                    docker --version
+                    docker info > /dev/null
+
+                    echo "Checking AWS CLI..."
+                    aws --version
+                    aws sts get-caller-identity
+
+                    echo "Checking Kubernetes CLI..."
+                    kubectl version --client
+
+                    echo "Checking curl..."
+                    curl --version
+
+                    echo "Environment validation successful."
+                '''
+            }
+        }
+
+
+        // ==========================================
+        // STAGE 2: Validate Downloaded Docker Image
+        // ==========================================
+
+        stage('Validate Docker Image') {
+
+            steps {
+
+                sh '''
+                    set -eu
+
+                    echo "Validating image: $ECR_IMAGE"
+
+                    if ! docker image inspect "$ECR_IMAGE" > /dev/null 2>&1; then
+                        echo "ERROR: Docker image is not available locally."
+                        echo "Verify the upstream CI pipeline."
+                        exit 1
+                    fi
+
+                    docker image inspect "$ECR_IMAGE" \
+                        --format='Image ID: {{.Id}}'
+
+                    docker image inspect "$ECR_IMAGE" \
+                        --format='Architecture: {{.Architecture}}'
+
+                    docker image inspect "$ECR_IMAGE" \
+                        --format='Operating System: {{.Os}}'
+
+                    docker image inspect "$ECR_IMAGE" \
+                        --format='Created: {{.Created}}'
+
+                    docker image inspect "$ECR_IMAGE" \
+                        --format='Exposed Ports: {{json .Config.ExposedPorts}}'
+
+                    echo "Docker image validation successful."
+                '''
+
+                script {
+
+                    env.DEPLOY_IMAGE = sh(
+                        script: '''
+                            docker image inspect "$ECR_IMAGE" \
+                                --format='{{range .RepoDigests}}{{println .}}{{end}}' |
+                            grep -F "$ECR_REGISTRY/$ECR_REPOSITORY@sha256:" |
+                            head -n 1
+                        ''',
+                        returnStdout: true
+                    ).trim()
+
+                    if (!env.DEPLOY_IMAGE) {
+                        error('Unable to resolve the AWS ECR image digest.')
+                    }
+
+                    echo "Exact deployment image: ${env.DEPLOY_IMAGE}"
+                }
+            }
+        }
+
+
+        // ==========================================
+        // STAGE 3: Test Docker Image
+        // ==========================================
+
+        stage('Test Docker Image') {
+
+            steps {
+
+                sh '''
+                    set -eu
+
+                    echo "Starting temporary test container..."
+
+                    docker rm -f "$TEST_CONTAINER" 2>/dev/null || true
+
+                    docker run -d \
+                        --name "$TEST_CONTAINER" \
+                        -p "127.0.0.1::$APP_PORT" \
+                        "$DEPLOY_IMAGE"
+
+                    docker ps --filter "name=$TEST_CONTAINER"
+
+                    echo "Temporary container created successfully."
+                '''
+            }
+        }
+
+
+        // ==========================================
+        // STAGE 4: Validate Application Health
+        // ==========================================
+
+        stage('Validate Application Health') {
+
+            steps {
+
+                sh '''
+                    set -eu
+
+                    TEST_PORT=$(docker port "$TEST_CONTAINER" \
+                        "$APP_PORT/tcp" | head -n 1 | awk -F: '{print $NF}')
+
+                    echo "Testing application on port $TEST_PORT"
+
+                    for attempt in $(seq 1 30); do
+
+                        if curl -fsS --max-time 5 \
+                            "http://127.0.0.1:$TEST_PORT$HEALTH_PATH"; then
+
+                            echo ""
+                            echo "Application health check passed."
+                            exit 0
+                        fi
+
+                        echo "Waiting for application: Attempt $attempt/30"
+                        sleep 3
+
+                    done
+
+                    echo "ERROR: Application health check failed."
+
+                    docker logs "$TEST_CONTAINER"
+
+                    exit 1
+                '''
+            }
+
+            post {
+
+                always {
+
+                    sh '''
+                        docker rm -f "$TEST_CONTAINER" 2>/dev/null || true
+                    '''
+                }
+            }
+        }
+
+
+        // ==========================================
+        // STAGE 5: Validate Kubernetes Cluster
+        // ==========================================
+
+        stage('Validate Kubernetes Cluster') {
+
+            steps {
+
+                sh '''
+                    set -eu
+
+                    echo "Validating Kubernetes context..."
+
+                    kubectl config get-contexts
+
+                    kubectl --context="$K8S_CONTEXT" cluster-info
+
+                    echo "Checking Kubernetes nodes..."
+
+                    kubectl --context="$K8S_CONTEXT" get nodes -o wide
+
+                    kubectl --context="$K8S_CONTEXT" wait \
+                        --for=condition=Ready nodes --all \
+                        --timeout=120s
+
+                    echo "Checking namespace..."
+
+                    kubectl --context="$K8S_CONTEXT" \
+                        get namespace "$K8S_NAMESPACE"
+
+                    echo "Checking deployment..."
+
+                    kubectl --context="$K8S_CONTEXT" \
+                        get deployment "$K8S_DEPLOYMENT" \
+                        -n "$K8S_NAMESPACE"
+
+                    echo "Checking service..."
+
+                    kubectl --context="$K8S_CONTEXT" \
+                        get service "$K8S_SERVICE" \
+                        -n "$K8S_NAMESPACE"
+
+                    echo "Kubernetes validation successful."
+                '''
+            }
+        }
+
+
+        // ==========================================
+        // STAGE 6: Configure AWS ECR Authentication
+        // ==========================================
+
+        stage('Configure ECR Authentication') {
+
+            steps {
+
+                sh '''
+                    set +x
+                    set -eu
+
+                    ECR_PASSWORD=$(aws ecr get-login-password \
+                        --region "$AWS_REGION")
+
+                    test -n "$ECR_PASSWORD"
+
+                    kubectl --context="$K8S_CONTEXT" \
+                        create secret docker-registry "$ECR_SECRET" \
+                        --docker-server="$ECR_REGISTRY" \
+                        --docker-username=AWS \
+                        --docker-password="$ECR_PASSWORD" \
+                        -n "$K8S_NAMESPACE" \
+                        --dry-run=client -o yaml |
+                    kubectl --context="$K8S_CONTEXT" apply -f -
+
+                    unset ECR_PASSWORD
+
+                    echo "ECR authentication configured successfully."
+                '''
+            }
+        }
+
+
+        // ==========================================
+        // STAGE 7: Capture Current Deployment
+        // ==========================================
+
+        stage('Capture Current Deployment') {
+
+            steps {
+
+                script {
+
+                    env.PREVIOUS_IMAGE = sh(
+                        script: '''
+                            kubectl --context="$K8S_CONTEXT" \
+                                get deployment "$K8S_DEPLOYMENT" \
+                                -n "$K8S_NAMESPACE" \
+                                -o jsonpath="{.spec.template.spec.containers[?(@.name=='$K8S_CONTAINER')].image}"
+                        ''',
+                        returnStdout: true
+                    ).trim()
+
+                    if (!env.PREVIOUS_IMAGE) {
+                        error('Unable to identify the current deployment image.')
+                    }
+
+                    echo "Current image: ${env.PREVIOUS_IMAGE}"
+                    echo "New image: ${env.DEPLOY_IMAGE}"
+                }
+
+                sh '''
+                    kubectl --context="$K8S_CONTEXT" \
+                        rollout history deployment/"$K8S_DEPLOYMENT" \
+                        -n "$K8S_NAMESPACE"
+                '''
+            }
+        }
+
+
+        // ==========================================
+        // STAGE 8: Update Kubernetes Deployment
+        // ==========================================
+
+        stage('Deploy New Docker Image') {
+
+            steps {
+
+                script {
+
+                    if (env.PREVIOUS_IMAGE == env.DEPLOY_IMAGE) {
+
+                        echo 'The requested image is already configured.'
+
+                    } else {
+
+                        env.DEPLOYMENT_STARTED = 'true'
+
+                        sh '''
+                            set -eu
+
+                            echo "Updating Kubernetes deployment..."
+
+                            kubectl --context="$K8S_CONTEXT" \
+                                set image deployment/"$K8S_DEPLOYMENT" \
+                                "$K8S_CONTAINER=$DEPLOY_IMAGE" \
+                                -n "$K8S_NAMESPACE"
+
+                            echo "Deployment image updated."
+                        '''
+                    }
+                }
+            }
+        }
+
+
+        // ==========================================
+        // STAGE 9: Verify Rolling Update
+        // ==========================================
+
+        stage('Verify Kubernetes Rollout') {
+
+            steps {
+
+                sh '''
+                    set -eu
+
+                    kubectl --context="$K8S_CONTEXT" \
+                        rollout status deployment/"$K8S_DEPLOYMENT" \
+                        -n "$K8S_NAMESPACE" \
+                        --timeout=300s
+
+                    echo "Checking deployment status..."
+
+                    kubectl --context="$K8S_CONTEXT" \
+                        get deployments -n "$K8S_NAMESPACE"
+
+                    echo "Checking Chatly pods..."
+
+                    kubectl --context="$K8S_CONTEXT" \
+                        get pods -n "$K8S_NAMESPACE" \
+                        -l app=chatly -o wide
+
+                    echo "Rolling update completed successfully."
+                '''
+            }
+        }
+
+
+        // ==========================================
+        // STAGE 10: Verify Kubernetes Service
+        // ==========================================
+
+        stage('Verify Kubernetes Service') {
+
+            steps {
+
+                sh '''
+                    set -eu
+
+                    kubectl --context="$K8S_CONTEXT" \
+                        get service "$K8S_SERVICE" \
+                        -n "$K8S_NAMESPACE"
+
+                    kubectl --context="$K8S_CONTEXT" \
+                        get endpointslices \
+                        -n "$K8S_NAMESPACE" \
+                        -l kubernetes.io/service-name="$K8S_SERVICE"
+
+                    echo "Service information retrieved successfully."
+                '''
+            }
+        }
+
+
+        // ==========================================
+        // STAGE 11: Final Application Health Check
+        // ==========================================
+
+        stage('Final Application Health Check') {
+
+            steps {
+
+                sh '''
+                    set -eu
+
+                    echo "Validating application inside Kubernetes..."
+
+                    kubectl --context="$K8S_CONTEXT" \
+                        exec deployment/"$K8S_DEPLOYMENT" \
+                        -n "$K8S_NAMESPACE" \
+                        -c "$K8S_CONTAINER" -- \
+                        node -e "
+                            fetch('http://$K8S_SERVICE:$(
+                                kubectl --context="$K8S_CONTEXT" \
+                                    get svc "$K8S_SERVICE" \
+                                    -n "$K8S_NAMESPACE" \
+                                    -o jsonpath='{.spec.ports[0].port}'
+                            )$HEALTH_PATH')
+                            .then(async response => {
+                                console.log(await response.text());
+                                process.exit(response.ok ? 0 : 1);
+                            })
+                            .catch(error => {
+                                console.error(error);
+                                process.exit(1);
+                            });
+                        "
+
+                    echo "Kubernetes application health check passed."
+                '''
+            }
+        }
+    }
+
+
+    // ==========================================
+    // POST BUILD ACTIONS
+    // ==========================================
+
+    post {
+
+        success {
+
+            echo '========================================'
+            echo 'CHATLY CD PIPELINE SUCCESSFUL'
+            echo '========================================'
+            echo "Image: ${env.DEPLOY_IMAGE}"
+            echo "Namespace: ${env.K8S_NAMESPACE}"
+            echo "Deployment: ${env.K8S_DEPLOYMENT}"
+            echo 'Application deployed successfully.'
+        }
+
+        failure {
+
+            echo '========================================'
+            echo 'CHATLY CD PIPELINE FAILED'
+            echo '========================================'
+
+            script {
+
+                if (env.DEPLOYMENT_STARTED == 'true' &&
+                    env.PREVIOUS_IMAGE?.contains('@sha256:')) {
+
+                    echo 'Initiating automatic rollback...'
+
+                    int rollbackStatus = sh(
+                        script: '''
+                            set -eu
+
+                            kubectl --context="$K8S_CONTEXT" \
+                                set image deployment/"$K8S_DEPLOYMENT" \
+                                "$K8S_CONTAINER=$PREVIOUS_IMAGE" \
+                                -n "$K8S_NAMESPACE"
+
+                            kubectl --context="$K8S_CONTEXT" \
+                                rollout status deployment/"$K8S_DEPLOYMENT" \
+                                -n "$K8S_NAMESPACE" \
+                                --timeout=300s
+                        ''',
+                        returnStatus: true
+                    )
+
+                    if (rollbackStatus == 0) {
+                        echo 'Automatic rollback successful.'
+                    } else {
+                        echo 'CRITICAL: Rollback failed. Manual intervention required.'
+                    }
+
+                } else if (env.DEPLOYMENT_STARTED == 'true') {
+
+                    echo 'Automatic rollback skipped: previous image is not digest-pinned.'
+                    echo 'Identify the previous working image digest manually.'
+
+                } else {
+
+                    echo 'Deployment was not modified. Rollback not required.'
+                }
+            }
+        }
+
+        always {
+
+            sh '''
+                docker rm -f "$TEST_CONTAINER" 2>/dev/null || true
+
+                kubectl --context="$K8S_CONTEXT" \
+                    get pods -n "$K8S_NAMESPACE" -o wide || true
+            '''
+
+            echo 'CD pipeline execution completed.'
+        }
+    }
+}
