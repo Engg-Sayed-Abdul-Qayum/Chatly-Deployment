@@ -115,24 +115,36 @@ kubectl port-forward svc/chatly-service \
 # You can also test your health endpoint from EC2: curl http://localhost:9090/health
 
 
-# =================================================
-# 
-# =================================================
 
 
 
-# =================================================
-# 
-# =================================================
+
 
 
 
 # =================================================
-# 
+#  After the CD pipeline succeeds
+# Verify which image Kubernetes is running:
 # =================================================
 
+kubectl get deployment chatly-deployment \
+-n chatly-development \
+-o jsonpath='{.spec.template.spec.containers[0].image}'
 
+# =================================================
+# Verify the actual image IDs of all three pods:
+# =================================================
 
+kubectl get pods -n chatly-development \
+-l app=chatly \
+-o custom-columns='POD:.metadata.name,IMAGE:.spec.containers[0].image,IMAGE-ID:.status.containerStatuses[0].imageID'
+
+# =================================================
+# Check the rollout:
+# =================================================
+
+kubectl rollout status deployment/chatly-deployment \
+-n chatly-development
 
 # =================================================
 # 

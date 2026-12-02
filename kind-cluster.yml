@@ -4,5 +4,15 @@ name: Chatly
 
 nodes:
   - role: control-plane
+
+    extraPortMappings:
+
+      - containerPort: 30090
+        hostPort: 9090
+        listenAddress: "0.0.0.0"
+        protocol: TCP
+
   - role: worker
+
   - role: worker
+
