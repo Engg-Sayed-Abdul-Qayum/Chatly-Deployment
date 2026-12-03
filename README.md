@@ -144,14 +144,6 @@ Chatly-Deployment/
 ```
 
 ---
-
-**Engg. Sayed Abdul Qayum** · DevOps | CI/CD | Cloud Infrastructure | Kubernetes
-
-<p align="left"><a href="https://www.linkedin.com/in/sayed-abdul-qayum/"><img src="https://cdn-icons-png.flaticon.com/512/145/145807.png" alt="LinkedIn" width="38" height="38"/></a>&nbsp;&nbsp;<a href="https://github.com/Engg-Sayed-Abdul-Qayum"><img src="https://cdn-icons-png.flaticon.com/512/733/733553.png" alt="GitHub" width="38" height="38"/></a>&nbsp;&nbsp;<a href="https://mail.google.com/mail/?view=cm&fs=1&to=Engg.syedabdulqayum@gmail.com"><img src="https://cdn-icons-png.flaticon.com/512/5968/5968534.png" alt="Gmail" width="38" height="38"/></a></p>
-
-**Learn. Automate. Deploy. Improve. 🚀**
-
-
 ---
 
 ## 👨‍💻 Author
