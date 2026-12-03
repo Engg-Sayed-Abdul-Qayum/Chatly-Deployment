@@ -144,6 +144,14 @@ Chatly-Deployment/
 ```
 
 ---
+
+## 🔗 Explore the complete project
+
+- **Application repository:** [Chatly-Messaging](https://github.com/Engg-Sayed-Abdul-Qayum/Chatly-Messaging)
+- **Terraform infrastructure:** [Chatly-Infra](https://github.com/Engg-Sayed-Abdul-Qayum/Chatly-Infra)
+- **Kubernetes delivery:** [Chatly-Deployment](https://github.com/Engg-Sayed-Abdul-Qayum/Chatly-Deployment)
+
+---
 ---
 
 ## 👨‍💻 Author
